@@ -71,8 +71,9 @@ function collectCharacters(
 
 /** Finds character URLs from supported profile providers in textual order. */
 export function collectCharacterLinkCandidates(text: string): CharacterLinkCandidate[] {
+  // Applicants sometimes paste raiderio.com rather than the canonical raider.io.
   const raiderIo = new RegExp(
-    `${URL_PREFIX}(?:www\\.)?raider\\.io\\/characters\\/([^/\\s]+)\\/([^/\\s]+)\\/([^${NAME_TERMINATOR}]+)`,
+    `${URL_PREFIX}(?:www\\.)?(?:raider\\.io|raiderio\\.com)\\/characters\\/([^/\\s]+)\\/([^/\\s]+)\\/([^${NAME_TERMINATOR}]+)`,
     'gi',
   );
   const warcraftLogsName = new RegExp(
