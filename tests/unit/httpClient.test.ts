@@ -100,6 +100,40 @@ describe('httpRequest — non-retryable failures', () => {
     );
   });
 
+  it("carries a nested error code and message, SlashWho's { error: { code, message } } shape", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      mockResponse({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        json: { error: { code: 'connection_rejected', message: 'Undo the rejection first.' } },
+      }),
+    );
+
+    const error = await httpRequest('slashwho', 'https://x.test/').catch((err) => err);
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).toMatchObject({
+      status: 409,
+      responseCode: 'connection_rejected',
+      responseMessage: 'Undo the rejection first.',
+    });
+  });
+
+  it('leaves responseCode unset when the body has no code', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      mockResponse({
+        ok: false,
+        status: 400,
+        statusText: 'Bad Request',
+        json: { error: 'nope' },
+      }),
+    );
+
+    const error = await httpRequest('raiderio', 'https://x.test/').catch((err) => err);
+    expect((error as HttpError).responseCode).toBeUndefined();
+    expect((error as HttpError).responseMessage).toBeUndefined();
+  });
+
   it('times out while reading a non-success response body', async () => {
     globalThis.fetch = vi.fn().mockImplementation(async (_url, init?: RequestInit) => {
       const signal = init?.signal;

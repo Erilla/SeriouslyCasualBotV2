@@ -1,8 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { __resetForTests, isBreakerOpen } from '../../src/services/apiHealth.js';
+import { HttpError } from '../../src/services/httpClient.js';
 import {
   createSlashWhoClient,
   dossierPageUrl,
+  parseCreateResult,
   parseSummary,
   SlashWhoContractError,
   type SlashWhoTransport,
@@ -35,6 +38,30 @@ describe('SlashWho client', () => {
     expect(JSON.parse(init.body as string)).toEqual({ characters: urls });
     expect(result.root).toEqual(root);
     expect(result.outcomes.map((o) => o.outcome)).toEqual(['queued', 'existing']);
+  });
+
+  it('parses a create whose outcomes include a rejected character (createRejected)', async () => {
+    const transport = fakeTransport(fixture.createRejected.response);
+    const client = createSlashWhoClient({ baseUrl: 'https://sw.test', apiKey: 'k', transport });
+
+    const result = await client.ensureDossier(
+      (fixture.createRejected.request as { characters: string[] }).characters,
+    );
+
+    expect(result.outcomes).toEqual([
+      { key: root, outcome: 'existing' },
+      { key: { region: 'eu', realm: 'silvermoon', name: 'other' }, outcome: 'rejected' },
+    ]);
+    expect(result.state).toBe('ready');
+  });
+
+  it('still fails loudly on a create outcome outside the v1 list', () => {
+    const body = structuredClone(fixture.createRejected.response) as {
+      outcomes: { outcome: string }[];
+    };
+    body.outcomes[1].outcome = 'teleported';
+    expect(() => parseCreateResult(body)).toThrow(SlashWhoContractError);
+    expect(() => parseCreateResult(body)).toThrow(/outcomes\[1\]\.outcome/);
   });
 
   it('reads status, summary, add-character and refresh at their v1 paths', async () => {
@@ -88,5 +115,38 @@ describe('SlashWho client', () => {
         name: 'Ragedoom',
       }),
     ).toBe('https://slashwho.com/dossiers/eu/argent-dawn/ragedoom');
+  });
+});
+
+describe('SlashWho client over the real transport', () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    __resetForTests();
+  });
+
+  it("surfaces add-character's 409 connection_rejected (addCharacterRejected) without opening the breaker", async () => {
+    __resetForTests();
+    globalThis.fetch = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 409,
+          statusText: 'Conflict',
+          headers: new Headers(),
+          json: async () => fixture.addCharacterRejected.response,
+        }) as unknown as Response,
+    );
+    const client = createSlashWhoClient({ baseUrl: 'https://sw.test', apiKey: 'k' });
+    const url = (fixture.addCharacterRejected.request as { characterUrl: string }).characterUrl;
+
+    for (let i = 0; i < 6; i++) {
+      const error = await client.addDossierCharacter(root, url).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error).toMatchObject({ status: 409, responseCode: 'connection_rejected' });
+    }
+    // A reviewer's answer is not an outage: six in a row leave the breaker closed.
+    expect(isBreakerOpen('slashwho')).toBe(false);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(6);
   });
 });

@@ -31,6 +31,11 @@ export class HttpError extends Error {
   readonly attempts: number;
   readonly lastError?: Error;
   readonly responseMessage?: string;
+  /**
+   * A machine-readable error code from the body, top-level `code` or nested
+   * `error.code` (SlashWho's `{ error: { code, message } }`), when one is sent.
+   */
+  readonly responseCode?: string;
   readonly retryAfterMs?: number;
 
   constructor(args: {
@@ -40,6 +45,7 @@ export class HttpError extends Error {
     message: string;
     lastError?: Error;
     responseMessage?: string;
+    responseCode?: string;
     retryAfterMs?: number;
   }) {
     super(args.message);
@@ -49,6 +55,7 @@ export class HttpError extends Error {
     this.attempts = args.attempts;
     this.lastError = args.lastError;
     this.responseMessage = args.responseMessage;
+    this.responseCode = args.responseCode;
     this.retryAfterMs = args.retryAfterMs;
   }
 }
@@ -210,7 +217,7 @@ export async function httpRequest<T>(
       if (response.status === 429) sawRateLimit = true;
 
       if (!RETRYABLE_STATUSES.has(response.status)) {
-        const responseMessage = await getResponseMessage(response);
+        const { message: responseMessage, code: responseCode } = await getResponseError(response);
         clearTimeout(timeoutId);
         recordOutcome(service, classifyFinalFailure(sawRateLimit, sawTimeout), {
           msg: responseMessage
@@ -236,6 +243,7 @@ export async function httpRequest<T>(
           attempts: attempt,
           status: response.status,
           responseMessage,
+          responseCode,
           message: responseMessage
             ? `${service} API error: ${response.status} ${response.statusText}: ${responseMessage}`
             : `${service} API error: ${response.status} ${response.statusText}`,
@@ -310,21 +318,25 @@ export async function httpRequest<T>(
   }
 }
 
-async function getResponseMessage(response: Response): Promise<string | undefined> {
+async function getResponseError(response: Response): Promise<{ message?: string; code?: string }> {
   try {
     const body = (await response.json()) as unknown;
-    if (
-      typeof body === 'object' &&
-      body !== null &&
-      'message' in body &&
-      typeof body.message === 'string'
-    ) {
-      return body.message;
-    }
+    if (typeof body !== 'object' || body === null) return {};
+    const top = body as Record<string, unknown>;
+    // SlashWho nests its error as `{ error: { code, message } }`.
+    const nested =
+      typeof top.error === 'object' && top.error !== null
+        ? (top.error as Record<string, unknown>)
+        : {};
+    const pick = (key: string): string | undefined => {
+      const value = top[key] ?? nested[key];
+      return typeof value === 'string' ? value : undefined;
+    };
+    return { message: pick('message'), code: pick('code') };
   } catch {
     // Non-JSON error bodies retain the existing status-only HttpError.
+    return {};
   }
-  return undefined;
 }
 
 function finishSuccess(service: ServiceName, attempt: number, wasTrial: boolean): void {

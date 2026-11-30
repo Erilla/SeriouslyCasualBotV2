@@ -85,6 +85,15 @@ function characterUrl(c: RaiderIoCharacter): string {
   return raiderIoProfileUrl(c.region, raiderIoRealmSlug(c.realm), c.name);
 }
 
+/** Add-character's 409: a reviewer said this character is not the same person. */
+function isConnectionRejected(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    error.status === 409 &&
+    error.responseCode === 'connection_rejected'
+  );
+}
+
 /** Officer-readable copy for a failure; never an HTTP status or a key. */
 function terminalReason(error: unknown, root: RaiderIoCharacter): TerminalFailure | null {
   if (error instanceof TerminalFailure) return error;
@@ -253,6 +262,11 @@ export async function runSlashWhoJob(jobId: number, deps: SlashWhoRunDeps): Prom
       else if (o.outcome === 'rate_limited' || o.outcome === 'failed') {
         const c = byId.get(id);
         if (c) retry.push(c);
+      } else if (o.outcome === 'rejected') {
+        // Settled, like a skip: linkedKeys is the "don't try again" set, so
+        // topUp never re-sends this character (which would only 409).
+        logger.info('Intel', `Job #${jobId}: SlashWho: ${id} is marked not the same person`);
+        linkedKeys.push(id);
       } else {
         logger.info('Intel', `Job #${jobId}: SlashWho skipped ${id} (${o.outcome})`);
         linkedKeys.push(id);
@@ -297,9 +311,12 @@ export async function runSlashWhoJob(jobId: number, deps: SlashWhoRunDeps): Prom
         await deps.client.addDossierCharacter(root, characterUrl(c));
         added = true;
       } catch (error) {
-        // An unknown or suppressed target, or a URL SlashWho cannot parse: give
-        // up on that one character rather than the whole dossier.
-        if (error instanceof HttpError && (error.status === 404 || error.status === 400)) {
+        // An unknown or suppressed target, a URL SlashWho cannot parse, or a
+        // character a reviewer marked as not the same person: give up on that
+        // one character rather than the whole dossier.
+        if (isConnectionRejected(error)) {
+          logger.info('Intel', `Job #${jobId}: SlashWho: ${id} is marked not the same person`);
+        } else if (error instanceof HttpError && (error.status === 404 || error.status === 400)) {
           logger.info('Intel', `Job #${jobId}: SlashWho could not link ${id} (${error.status})`);
         } else {
           throw error;
