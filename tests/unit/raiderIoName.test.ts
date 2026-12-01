@@ -31,6 +31,14 @@ describe('parseRaiderIoCharacterName', () => {
     ).toBe('Lunéshadow');
   });
 
+  it('accepts the raiderio.com domain applicants sometimes paste', () => {
+    expect(
+      parseRaiderIoCharacterName(
+        '> https://raiderio.com/characters/eu/draenor/Truesd%C3%A4l%C3%AB?season=season-tww-3-cutoffs',
+      ),
+    ).toBe('Truesdälë');
+  });
+
   it('returns null when there is no Raider.IO character URL', () => {
     expect(parseRaiderIoCharacterName('I play a Death Knight, ilvl 620')).toBeNull();
     expect(parseRaiderIoCharacterName('https://raider.io/guilds/eu/silvermoon/Foo')).toBeNull();

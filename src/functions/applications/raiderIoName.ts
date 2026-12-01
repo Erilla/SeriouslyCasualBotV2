@@ -14,7 +14,7 @@ import { collectCharacterLinkCandidates, type RaiderIoCharacter } from './charac
 export type { RaiderIoCharacter } from './characterLinks.js';
 
 const RAIDER_IO_CHARACTER_COMPAT_URL =
-  /(?<![a-z0-9.-])(?:https?:\/\/)?(?:www\.)?raider\.io\/characters\/([^/\s]+)\/([^/\s]+)\/([^/?#\s>)*)]+)/i;
+  /(?<![a-z0-9.-])(?:https?:\/\/)?(?:www\.)?(?:raider\.io|raiderio\.com)\/characters\/([^/\s]+)\/([^/\s]+)\/([^/?#\s>)*)]+)/i;
 
 /**
  * Extract a character name from a single piece of text containing a Raider.IO

@@ -4,6 +4,8 @@ import { collectCharacterLinkCandidates } from '../../src/functions/applications
 describe('collectCharacterLinkCandidates', () => {
   it.each([
     ['https://raider.io/characters/eu/argent-dawn/Lun%C3%A9shadow/raids', 'raiderio'],
+    ['https://raiderio.com/characters/eu/draenor/Monkdale', 'raiderio'],
+    ['https://www.raiderio.com/characters/eu/draenor/Monkdale?season=s1', 'raiderio'],
     ['<https://www.warcraftlogs.com/character/eu/tarren-mill/Thrall>', 'warcraftlogs-name'],
     ['https://www.warcraftlogs.com/character/id/12345', 'warcraftlogs-id'],
     ['https://worldofwarcraft.blizzard.com/en_us/character/eu/tarren-mill/Thrall', 'armory'],
@@ -14,6 +16,8 @@ describe('collectCharacterLinkCandidates', () => {
 
   it('rejects lookalike hosts and wrappers in names', () => {
     expect(collectCharacterLinkCandidates('https://notraider.io/characters/eu/x/y')).toEqual([]);
+    expect(collectCharacterLinkCandidates('https://notraiderio.com/characters/eu/x/y')).toEqual([]);
+    expect(collectCharacterLinkCandidates('https://raiderio.co/characters/eu/x/y')).toEqual([]);
     expect(
       collectCharacterLinkCandidates('<https://raider.io/characters/eu/x/Thrall>')[0],
     ).toMatchObject({
