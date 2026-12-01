@@ -70,10 +70,10 @@ Base URL: `SLASHWHO_API_URL` (default `https://slashwho.com`), under `/api/v1`. 
 
 | Endpoint | Function | Description |
 |---|---|---|
-| `POST /api/v1/dossiers` `{ characters: [url, …] }` (1–10) | `ensureDossier(urls)` | One create from every declared character; the first is the root. Per-character outcomes `queued` / `existing` / `rate_limited` / `suppressed` / `not_found` / `failed`. Called **once per job** — the root is stored and reused on resume, because replaying a create while collecting is charged again |
+| `POST /api/v1/dossiers` `{ characters: [url, …] }` (1–10) | `ensureDossier(urls)` | One create from every declared character; the first is the root. Per-character outcomes `queued` / `existing` / `rate_limited` / `suppressed` / `not_found` / `failed` / `rejected` (a reviewer marked the character as not the same person; settled, never retried). Called **once per job** — the root is stored and reused on resume, because replaying a create while collecting is charged again |
 | `GET /api/v1/dossiers/{region}/{realm}/{name}/status` | `getStatus(root)` | The cheap poll: `state` (`collecting` / `ready` / `partial`) and `snapshotId` |
 | `GET /api/v1/dossiers/{region}/{realm}/{name}` | `getDossier(root)` | The chat-sized summary: characters with source, guild spans, the five most recent raids with a kill, Cutting Edge, limitations. Published only when its `snapshotId` matches the status read |
-| `POST /api/v1/dossiers/{region}/{realm}/{name}/characters` `{ characterUrl }` | `addDossierCharacter(root, url)` | Links a character pasted into the thread mid-run, or retries a rate-limited create outcome |
+| `POST /api/v1/dossiers/{region}/{realm}/{name}/characters` `{ characterUrl }` | `addDossierCharacter(root, url)` | Links a character pasted into the thread mid-run, or retries a rate-limited create outcome. A `409` with code `connection_rejected` (not the same person) gives up on that one character, not the job |
 | `POST /api/v1/dossiers/{region}/{realm}/{name}/refresh` | `refreshDossier(root)` | Re-collects; the only read-side call that spends provider budget. Implemented, not called by the bot today |
 
 Authentication: `Authorization: Bearer <SLASHWHO_BOT_API_KEY>`; a missing or wrong key is `401`. Startup

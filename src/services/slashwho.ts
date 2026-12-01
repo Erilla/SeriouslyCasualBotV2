@@ -118,7 +118,12 @@ export type CreateOutcome =
   | 'rate_limited'
   | 'suppressed'
   | 'not_found'
-  | 'failed';
+  | 'failed'
+  /**
+   * A reviewer marked this character as not the same person as the root
+   * (Erilla/SlashWho#931). Settled, not failed: nothing is linked for it.
+   */
+  | 'rejected';
 
 export interface CreateDossierResult extends DossierStatus {
   root: DossierKey;
@@ -147,7 +152,11 @@ export interface SlashWhoClient {
   getStatus(root: DossierKey): Promise<DossierStatus>;
   /** `GET /api/v1/dossiers/{region}/{realm}/{name}` — the chat-sized summary. */
   getDossier(root: DossierKey): Promise<DossierSummary>;
-  /** `POST .../characters` — link one more character to the dossier. */
+  /**
+   * `POST .../characters` — link one more character to the dossier. Throws an
+   * HttpError 409 with `responseCode` `connection_rejected` when a reviewer
+   * marked the character as not the same person.
+   */
   addDossierCharacter(root: DossierKey, characterUrl: string): Promise<AddCharacterResult>;
   /** `POST .../refresh` — the only summary-side call that may spend provider budget. */
   refreshDossier(root: DossierKey): Promise<RefreshResult>;
@@ -247,6 +256,7 @@ const OUTCOMES = [
   'suppressed',
   'not_found',
   'failed',
+  'rejected',
 ] as const;
 
 function readStatusFields(r: Reader, o: Json): DossierStatus {
@@ -422,8 +432,11 @@ export function createSlashWhoClient(options: SlashWhoClientOptions): SlashWhoCl
     ((url, init) =>
       // 401 and 400 end the job after one request (slashwhoJob's terminal
       // path), so counting them would only open the breaker and turn a bad
-      // key into "rate limited" for every later job.
-      httpRequest<unknown>('slashwho', url, init, { breakerNeutralStatuses: [400, 401] }));
+      // key into "rate limited" for every later job. 409 is add-character's
+      // `connection_rejected`: a reviewer's answer, not an outage.
+      httpRequest<unknown>('slashwho', url, init, {
+        breakerNeutralStatuses: [400, 401, 409],
+      }));
   const headers = {
     accept: 'application/json',
     authorization: `Bearer ${options.apiKey}`,

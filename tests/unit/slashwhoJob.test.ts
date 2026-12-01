@@ -94,6 +94,24 @@ function httpError(status: number): HttpError {
   return new HttpError({ service: 'slashwho', status, attempts: 1, message: `${status}` });
 }
 
+function connectionRejected(): HttpError {
+  const body = fixture.addCharacterRejected.response as {
+    error: { code: string; message: string };
+  };
+  return new HttpError({
+    service: 'slashwho',
+    status: 409,
+    attempts: 1,
+    message: '409',
+    responseCode: body.error.code,
+    responseMessage: body.error.message,
+  });
+}
+
+function infoLogs(): string[] {
+  return vi.mocked(logger.info).mock.calls.map(([, message]) => String(message));
+}
+
 describe('runSlashWhoJob', () => {
   let jobId: number;
   let clock: number;
@@ -351,6 +369,92 @@ describe('runSlashWhoJob', () => {
       root,
       'https://raider.io/characters/eu/silvermoon/Altii',
     );
+  });
+
+  it('settles a rejected create outcome: not retried, not failed, logged plainly', async () => {
+    // The same character is also pasted as a link, which topUp would otherwise add.
+    setLinkedCharacters(jobId, [alt]);
+    requestTopUp(jobId);
+    let polls = 0;
+    const client = fakeClient({
+      ensureDossier: vi.fn(async () =>
+        createResult({
+          outcomes: [
+            { key: root, outcome: 'existing' },
+            { key: { region: 'eu', realm: 'silvermoon', name: 'altii' }, outcome: 'rejected' },
+          ],
+        }),
+      ),
+      getStatus: vi.fn(async () => {
+        polls += 1;
+        return polls < 3 ? status('collecting', null) : status('ready');
+      }),
+    });
+    await runSlashWhoJob(jobId, deps(client));
+
+    expect(client.addDossierCharacter).not.toHaveBeenCalled();
+    expect(getJob(jobId)?.status).toBe('done');
+    expect(lastBodies().ALTS).toContain('**Applicant summary**');
+    expect(infoLogs()).toContain(
+      `Job #${jobId}: SlashWho: eu/silvermoon/altii is marked not the same person`,
+    );
+
+    // A reopened job reuses the stored state and still never re-sends it.
+    requestTopUp(jobId);
+    await runSlashWhoJob(jobId, deps(client));
+    expect(client.addDossierCharacter).not.toHaveBeenCalled();
+    expect(getJob(jobId)?.status).toBe('done');
+  });
+
+  it("gives up on one character on add-character's 409 connection_rejected, not the job", async () => {
+    const other = { region: 'eu', realm: 'silvermoon', name: 'Other' };
+    const kept = { region: 'eu', realm: 'silvermoon', name: 'Kept' };
+    setLinkedCharacters(jobId, [other, kept]);
+    requestTopUp(jobId);
+    let polls = 0;
+    const client = fakeClient({
+      addDossierCharacter: vi.fn<SlashWhoClient['addDossierCharacter']>(async (_root, url) => {
+        if (url.endsWith('/Other')) throw connectionRejected();
+        return { kind: 'linked' as const };
+      }),
+      getStatus: vi.fn(async () => {
+        polls += 1;
+        return polls < 3 ? status('collecting', null) : status('ready');
+      }),
+    });
+    await runSlashWhoJob(jobId, deps(client));
+
+    // Polled three times, but the rejected link was sent exactly once.
+    expect(client.addDossierCharacter.mock.calls.map((c) => c[1])).toEqual([
+      'https://raider.io/characters/eu/silvermoon/Other',
+      'https://raider.io/characters/eu/silvermoon/Kept',
+    ]);
+    expect(getJob(jobId)?.status).toBe('done');
+    expect(lastBodies().ALTS).toContain('**Applicant summary**');
+    expect(lastBodies().ALTS).not.toContain('research unavailable');
+    expect(infoLogs()).toContain(
+      `Job #${jobId}: SlashWho: eu/silvermoon/other is marked not the same person`,
+    );
+
+    // A reopened job does not try it again either.
+    requestTopUp(jobId);
+    await runSlashWhoJob(jobId, deps(client));
+    expect(client.addDossierCharacter).toHaveBeenCalledTimes(2);
+    expect(getJob(jobId)?.status).toBe('done');
+  });
+
+  it('does not swallow a 409 with some other code', async () => {
+    setLinkedCharacters(jobId, [{ region: 'eu', realm: 'silvermoon', name: 'Other' }]);
+    requestTopUp(jobId);
+    const client = fakeClient({
+      addDossierCharacter: vi.fn<SlashWhoClient['addDossierCharacter']>(async () => {
+        throw httpError(409);
+      }),
+    });
+    await runSlashWhoJob(jobId, deps(client));
+
+    // Treated like any other fault after the create: pause and look again later.
+    expect(getJob(jobId)?.status).toBe('paused');
   });
 
   it('waits for the snapshot ids to agree before publishing', async () => {
