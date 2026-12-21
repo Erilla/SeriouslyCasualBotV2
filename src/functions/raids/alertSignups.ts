@@ -53,6 +53,18 @@ async function optionalFlavour(
   };
 }
 
+/** The local calendar date (YYYY-MM-DD) of the raid this reminder is for. */
+function reminderRaidDate(now: Date, { twoDayReminder }: DayConfig): string {
+  const date = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + (twoDayReminder ? 2 : 1),
+  );
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 async function getRaidersLoungeChannel(client: Client): Promise<TextChannel | null> {
   try {
     const guild = await client.guilds.fetch(config.guildId);
@@ -75,7 +87,8 @@ export async function alertSignups(
   client: Client,
   random: () => number = Math.random,
 ): Promise<void> {
-  const dayOfWeek = new Date().getDay();
+  const now = new Date();
+  const dayOfWeek = now.getDay();
   const dayConfig = DAY_MAP[dayOfWeek];
 
   if (!dayConfig) {
@@ -104,11 +117,15 @@ export async function alertSignups(
     return;
   }
 
-  // Find the next upcoming Mythic raid that isn't cancelled.
-  const nextRaid = raids.find((r) => r.difficulty === 'Mythic' && r.status !== 'Cancelled');
+  // Only the raid this reminder is due for counts. If it's cancelled, stay
+  // silent rather than falling through to a raid days or weeks later.
+  const raidDate = reminderRaidDate(now, dayConfig);
+  const nextRaid = raids.find(
+    (r) => r.date === raidDate && r.difficulty === 'Mythic' && r.status !== 'Cancelled',
+  );
 
   if (!nextRaid) {
-    logger.debug('AlertSignups', 'No upcoming Mythic raid found');
+    logger.debug('AlertSignups', `No active Mythic raid on ${raidDate}, skipping`);
     return;
   }
 
@@ -171,8 +188,8 @@ export async function alertSignups(
 
   // For 48-hour reminders, add relative timestamp
   if (dayConfig.twoDayReminder) {
-    const raidDate = new Date(`${nextRaid.date}T${nextRaid.start_time || '00:00'}:00`);
-    const unixTimestamp = Math.floor(raidDate.getTime() / 1000);
+    const raidStart = new Date(`${nextRaid.date}T${nextRaid.start_time || '00:00'}:00`);
+    const unixTimestamp = Math.floor(raidStart.getTime() / 1000);
     content += `\n\nRaid starts <t:${unixTimestamp}:R>`;
   }
 

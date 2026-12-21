@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 
   mockedGetUpcomingRaids.mockResolvedValue([
-    { id: 1, difficulty: 'Mythic', status: 'Planned' },
+    { id: 1, date: '2026-08-30', difficulty: 'Mythic', status: 'Planned' },
   ] as never);
   mockedGetRaid.mockResolvedValue({
     signups: [{ status: 'Present', character: { name: 'Ready' } }],
@@ -181,5 +181,58 @@ describe('alertSignups', () => {
     expect(options.progression).toBeNull();
     expect(mockedGetProgressionContext).not.toHaveBeenCalled();
     expect(mockedGetOverlords).not.toHaveBeenCalled();
+  });
+
+  describe('raid selection', () => {
+    const client = { guilds: { fetch: vi.fn() } } as unknown as Client;
+
+    beforeEach(() => {
+      // Monday: 48-hour reminder for Wednesday 23 December.
+      vi.setSystemTime(new Date('2026-12-21T19:00:00Z'));
+      getDatabase()
+        .prepare('UPDATE settings SET value = 1 WHERE key = ?')
+        .run('alertSignup_Wednesday_48');
+      mockedGetRaid.mockResolvedValue({
+        signups: [{ status: 'Unknown', character: { name: 'Unsigned' } }],
+      } as never);
+      mockedGenerateSignupQuip.mockResolvedValue({ quip: 'Sign up!', generated: false });
+    });
+
+    it('stays silent when the reminded raid is cancelled, rather than alerting for a later one', async () => {
+      mockedGetUpcomingRaids.mockResolvedValue([
+        { id: 1, date: '2026-12-23', difficulty: 'Mythic', status: 'Cancelled' },
+        { id: 2, date: '2027-01-03', difficulty: 'Mythic', status: 'Planned' },
+      ] as never);
+
+      await alertSignups(client);
+
+      expect(mockedGetRaid).not.toHaveBeenCalled();
+      expect(mockedGetOrCreateChannel).not.toHaveBeenCalled();
+    });
+
+    it('stays silent when the only raid is on the right weekday but a later week', async () => {
+      mockedGetUpcomingRaids.mockResolvedValue([
+        { id: 2, date: '2026-12-30', difficulty: 'Mythic', status: 'Planned' },
+      ] as never);
+
+      await alertSignups(client);
+
+      expect(mockedGetRaid).not.toHaveBeenCalled();
+      expect(mockedGetOrCreateChannel).not.toHaveBeenCalled();
+    });
+
+    it('alerts for the raid on the reminded date regardless of list order', async () => {
+      const channel = { send: vi.fn().mockResolvedValue(undefined) };
+      mockedGetOrCreateChannel.mockResolvedValue(channel as never);
+      mockedGetUpcomingRaids.mockResolvedValue([
+        { id: 2, date: '2026-12-30', difficulty: 'Mythic', status: 'Planned' },
+        { id: 1, date: '2026-12-23', difficulty: 'Mythic', status: 'Planned' },
+      ] as never);
+
+      await alertSignups(client);
+
+      expect(mockedGetRaid).toHaveBeenCalledWith(1);
+      expect(channel.send).toHaveBeenCalledOnce();
+    });
   });
 });
